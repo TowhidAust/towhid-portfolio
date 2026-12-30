@@ -1,0 +1,57 @@
+export const metadata = {
+  title: "REST API decisions that make the frontend simpler",
+  description:
+    "Consistent errors, stable pagination and safe retries remove a surprising amount of client code. Here is how to design for them.",
+  category: "Backend",
+  tags: ["REST API Design", "Node.js", "Backend Architecture"],
+  publishedAt: "2026-12-30",
+};
+
+An API contract decides how much code its consumers have to write. Three early decisions have an outsized effect on the client: the shape of errors, how lists are paged, and what happens when a request is sent twice.
+
+## Use one error shape
+
+If validation errors, missing records and server faults all look different, every screen needs its own error handling. Pick one structure and use it for every failure.
+
+```json
+{
+  "code": "VALIDATION_FAILED",
+  "message": "Some fields need attention.",
+  "fields": {
+    "email": "Enter a valid email address."
+  }
+}
+```
+
+The HTTP status tells the client what kind of failure it is. The `code` is stable enough to branch on. The `fields` object maps straight onto a form. The standard format for this is Problem Details, defined in [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), and it is a good choice for public APIs.
+
+## Choose pagination by how the data changes
+
+Offset pagination is easy to build and lets people jump to page 12. It also has a flaw: when a row is inserted while someone is browsing, items shift, and the next page can repeat or skip a record. The database still has to walk past every skipped row, too.
+
+Cursor pagination asks for the items after a known position.
+
+```sql
+SELECT id, title, created_at
+FROM orders
+WHERE (created_at, id) < (?, ?)
+ORDER BY created_at DESC, id DESC
+LIMIT 20;
+```
+
+Including `id` breaks ties between rows with the same timestamp.
+
+| Approach | Good for                          | Watch out for             |
+| -------- | --------------------------------- | ------------------------- |
+| Offset   | Admin tables with page numbers    | Shifting rows, deep pages |
+| Cursor   | Feeds, exports and large datasets | No direct jump to a page  |
+
+## Make retries safe
+
+Networks fail after the server has done the work but before the client hears about it. For a `PUT` or `DELETE`, repeating the request leaves the same result. A `POST` that creates an order might create two.
+
+An idempotency key solves this. The client generates a unique value per attempted action and sends it with each retry. The server stores the key with the result, and returns that stored result when it sees the key again. Put a unique constraint on the key in the database, because two retries can arrive at the same moment.
+
+## Write the contract down
+
+Describe the API with OpenAPI and generate the client types from it. When a field is renamed, the frontend build fails right away, which is a far cheaper place to find out than production.

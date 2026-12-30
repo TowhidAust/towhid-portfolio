@@ -1,0 +1,57 @@
+export const metadata = {
+  title: "Read the query plan before you add an index",
+  description:
+    "An index is only useful if the query can use it. How to read MySQL's EXPLAIN output and choose the column order that fits.",
+  category: "Database",
+  tags: ["MySQL", "Database Optimization", "Performance Optimization"],
+  publishedAt: "2026-12-30",
+};
+
+When a query is slow, adding an index is the obvious move. Every index also has to be updated on each write and takes up memory, so it pays to check what the database is doing first.
+
+## Start with EXPLAIN
+
+Take a query that lists one customer's most recent paid orders:
+
+```sql
+EXPLAIN
+SELECT id, total, created_at
+FROM orders
+WHERE customer_id = 42 AND status = 'paid'
+ORDER BY created_at DESC
+LIMIT 20;
+```
+
+Four columns answer most questions:
+
+- **type** shows how rows are found. `ALL` is a full table scan. `ref` and `range` use an index.
+- **key** is the index MySQL chose, or `NULL` if there is none.
+- **rows** is an estimate of how many rows it will examine.
+- **Extra** holds the details. `Using filesort` means a separate sorting step.
+
+From MySQL 8.0.18, `EXPLAIN ANALYZE` runs the query and reports actual timings and row counts next to the estimates. Because it really executes the statement, be careful with slow queries on a busy server.
+
+## Order the columns to match the query
+
+For this query, a composite index works well:
+
+```sql
+CREATE INDEX idx_orders_customer_status_created
+ON orders (customer_id, status, created_at);
+```
+
+The order matters. MySQL can use an index from its leftmost column onwards, so columns compared with `=` go first. The column used for sorting follows. Within one customer and one status, entries are already ordered by date, so the database can read the last 20 and stop.
+
+Put `created_at` first and that advantage disappears, because one customer's orders would be scattered through the whole index.
+
+## Know what blocks an index
+
+Some conditions stop an ordinary index from narrowing the search:
+
+- Wrapping the column in a function, as in `WHERE DATE(created_at) = '2026-01-15'`. Use a range from the start of that day to the start of the next one.
+- A leading wildcard, as in `LIKE '%phone'`.
+- Comparing a string column with a number, which forces a conversion on every row.
+
+## Check the result
+
+Run `EXPLAIN` again after adding the index. Confirm that `key` names the new index, that `rows` has dropped and that `Using filesort` is gone. Test on data of a realistic size, because on a small table the optimizer may correctly decide that a full scan is cheaper.
