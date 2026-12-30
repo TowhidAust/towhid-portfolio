@@ -1,0 +1,79 @@
+export const metadata = {
+  title: "Where to draw the client boundary in Next.js",
+  description:
+    "Server Components are the default, so the real decision is where interactivity starts. A practical way to keep that boundary small.",
+  category: "Frontend",
+  tags: ["Next.js", "React.js", "Frontend Architecture"],
+  publishedAt: "2026-12-30",
+};
+
+In the Next.js App Router, every component is a Server Component until a file says otherwise. That makes `"use client"` an architectural decision: it marks the point where a component and everything it imports is sent to the browser.
+
+## What the directive really marks
+
+`"use client"` is a boundary between two module graphs. Once a file has it, the modules that file imports become part of the client bundle too. Adding it to a page because one button needs state can pull the page's data formatting, icons and layout into the browser with it.
+
+Client Components are still rendered to HTML on the server for the first load. The cost is the JavaScript that has to be downloaded and hydrated afterwards.
+
+## Push the boundary down
+
+Start by asking which element actually responds to the user. Usually it is a filter, a toggle or a form, and not the list around it.
+
+```tsx
+// page.tsx stays on the server
+export default async function ProductsPage() {
+  const products = await getProducts();
+
+  return (
+    <main>
+      <h1>Products</h1>
+      <ProductTable products={products} />
+      <SaveViewButton />
+    </main>
+  );
+}
+```
+
+Only `SaveViewButton` needs the directive here. The table is plain HTML by the time it reaches the browser.
+
+## Pass server content through client components
+
+Sometimes the interactive part wraps static content, as with a collapsible panel. A Client Component cannot import a Server Component, but it can receive one as a prop.
+
+```tsx
+"use client";
+
+import { useState, type ReactNode } from "react";
+
+export function Panel({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <section>
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        {title}
+      </button>
+      {open && children}
+    </section>
+  );
+}
+```
+
+Whatever is passed as `children` is still rendered on the server. The panel ships its toggle logic and nothing else.
+
+## Mind what crosses over
+
+Props that go from server to client must be serializable, and they are visible in the page source. Two habits help:
+
+- Pass the three fields a component displays, not the full database record.
+- Keep modules that read secrets on the server by importing `server-only` in them, so a mistaken client import fails the build.
+
+## A quick checklist
+
+Reach for a Client Component when the code needs state, effects, event handlers or browser APIs. For everything else, leave the default alone. When a client file starts to grow, look for the part that never changes after render and pass it in from the server.
